@@ -1,0 +1,12 @@
+{
+  "name": "holdemcoach",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Texas Hold'em against the phone, with a coach that teaches you to play well.",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "icons": "python3 tools/make_icons.py",
+    "tune": "node tools/tune_levels.js"
+  },
+  "license": "MIT"
+}

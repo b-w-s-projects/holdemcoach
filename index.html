@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+<title>Hold'em Coach</title>
+<meta name="description" content="Texas Hold'em against the phone, with a coach that teaches you which hands to play, when to bet and when to bluff." />
+<meta name="theme-color" content="#0d1210" media="(prefers-color-scheme: dark)" />
+<meta name="theme-color" content="#f2f4f3" media="(prefers-color-scheme: light)" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Hold'em Coach" />
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="apple-touch-icon" href="icons/icon-180.png" />
+<link rel="icon" href="icons/icon-192.png" sizes="192x192" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- ============ HOME ============ -->
+  <main class="screen" id="home" hidden>
+    <header class="masthead">
+      <div class="logo" aria-hidden="true">
+        <span class="card mini c-s"><b>A</b><i>♠</i></span><span class="card mini c-h"><b>K</b><i>♥</i></span>
+      </div>
+      <h1>Hold'em Coach</h1>
+      <p class="sub">Play Texas Hold'em. Learn to play it well.</p>
+    </header>
+    <div class="home-list">
+      <button class="home-btn primary-tile" id="continueBtn" type="button" hidden>
+        <span class="hb-icon">▶</span><span class="hb-text"><b>Continue table</b><small id="continueInfo"></small></span>
+      </button>
+      <button class="home-btn" id="playBtn" type="button">
+        <span class="hb-icon">♠</span><span class="hb-text"><b id="playLabel">Play</b><small>Pick your table, level and coaching</small></span>
+      </button>
+      <button class="home-btn" id="learnBtn" type="button">
+        <span class="hb-icon">🎓</span><span class="hb-text"><b>Learn</b><small id="learnInfo">7 short lessons with practice drills</small></span>
+      </button>
+      <button class="home-btn" id="progressBtn" type="button">
+        <span class="hb-icon">📈</span><span class="hb-text"><b>Progress</b><small id="progressInfo">Your stats and biggest leaks</small></span>
+      </button>
+    </div>
+    <p class="fine">Play money only. Everything stays on this phone.</p>
+  </main>
+
+  <!-- ============ SETUP ============ -->
+  <main class="screen" id="setup" hidden>
+    <div class="topbar"><button class="icon-btn" data-go="home" type="button" aria-label="Back">‹</button><h2>New table</h2><span></span></div>
+    <form class="box form" id="setupForm" autocomplete="off">
+      <label class="field">
+        <span class="label">Your name</span>
+        <input id="nameInput" type="text" maxlength="14" placeholder="You" autocapitalize="words" spellcheck="false" enterkeyhint="done" />
+      </label>
+      <div>
+        <p class="label">Players at the table (including you)</p>
+        <div class="seg count" id="countSeg" role="radiogroup" aria-label="Players"></div>
+      </div>
+      <div>
+        <p class="label">How good are the other players?</p>
+        <div class="seg levels" role="radiogroup" aria-label="Difficulty">
+          <button type="button" role="radio" data-level="beginner">Beginner</button>
+          <button type="button" role="radio" data-level="easy">Easy</button>
+          <button type="button" role="radio" data-level="medium">Medium</button>
+          <button type="button" role="radio" data-level="hard">Hard</button>
+          <button type="button" role="radio" data-level="expert">Expert</button>
+        </div>
+        <p class="hint" id="levelHint"></p>
+      </div>
+      <div>
+        <p class="label">Coaching</p>
+        <div class="seg" role="radiogroup" aria-label="Coaching">
+          <button type="button" role="radio" data-coach="live">Tips</button>
+          <button type="button" role="radio" data-coach="review">Review</button>
+          <button type="button" role="radio" data-coach="off">Off</button>
+        </div>
+        <p class="hint" id="coachHint"></p>
+      </div>
+      <p class="fine left">Everyone starts with $200. Blinds are $1 and $2.</p>
+      <button class="btn primary" type="submit">Deal me in</button>
+    </form>
+  </main>
+
+  <!-- ============ TABLE ============ -->
+  <main class="screen table-screen" id="table" hidden>
+    <div class="topbar">
+      <button class="icon-btn" id="leaveBtn" type="button" aria-label="Leave table">‹</button>
+      <div class="tb-mid"><b id="handNo">Hand 1</b><small id="tableNet"></small></div>
+      <button class="icon-btn" id="menuBtn" type="button" aria-label="Menu">⋯</button>
+    </div>
+    <div class="felt-wrap" id="feltWrap">
+      <div class="felt"></div>
+      <div class="center">
+        <div class="pot" id="pot"></div>
+        <div class="board" id="board"></div>
+      </div>
+      <div id="seats"></div>
+    </div>
+
+    <section class="hero" id="hero">
+      <div class="hero-cards" id="heroCards"></div>
+      <div class="hero-info">
+        <div class="hero-top"><b id="heroName"></b><span class="dealer" id="heroDealer" hidden>D</span><span class="tag" id="heroPos"></span></div>
+        <div class="hero-stack" id="heroStack"></div>
+        <div class="hero-hand" id="heroHand"></div>
+      </div>
+      <div class="hero-bet" id="heroBet"></div>
+    </section>
+
+    <div class="result-banner" id="resultBanner" hidden></div>
+
+    <section class="coach" id="coach" hidden>
+      <div class="coach-head">
+        <span class="coach-badge">Coach</span>
+        <span class="coach-rec" id="coachRec"></span>
+        <button class="link" id="coachMore" type="button">Why?</button>
+      </div>
+      <p class="coach-why" id="coachWhy"></p>
+      <div class="coach-detail" id="coachDetail" hidden></div>
+    </section>
+
+    <div class="toast" id="toast" hidden></div>
+
+    <section class="actions" id="actions">
+      <div class="raise-box" id="raiseBox" hidden>
+        <div class="raise-presets" id="raisePresets"></div>
+        <div class="raise-row">
+          <button class="step" id="raiseMinus" type="button" aria-label="Less">−</button>
+          <input type="range" id="raiseRange" min="0" max="100" step="1" aria-label="Raise amount" />
+          <button class="step" id="raisePlus" type="button" aria-label="More">+</button>
+        </div>
+      </div>
+      <div class="act-row" id="actRow">
+        <button class="act fold" id="foldBtn" type="button">Fold</button>
+        <button class="act call" id="callBtn" type="button">Check</button>
+        <button class="act raise" id="raiseBtn" type="button">Raise</button>
+      </div>
+      <div class="act-row" id="nextRow" hidden>
+        <button class="act ghost" id="reviewBtn" type="button">Review hand</button>
+        <button class="act primary" id="nextBtn" type="button">Next hand</button>
+      </div>
+      <div class="act-row" id="bustRow" hidden>
+        <button class="act ghost" id="bustLeave" type="button">End table</button>
+        <button class="act primary" id="rebuyBtn" type="button">Rebuy $200</button>
+      </div>
+      <p class="waiting" id="waiting" hidden></p>
+    </section>
+  </main>
+
+  <!-- ============ LEARN ============ -->
+  <main class="screen" id="learn" hidden>
+    <div class="topbar"><button class="icon-btn" data-go="home" type="button" aria-label="Back">‹</button><h2>Learn</h2><span></span></div>
+    <p class="intro">Read a lesson, then pass its drill (7 out of 10) to unlock the next one.</p>
+    <div class="lesson-list" id="lessonList"></div>
+    <label class="switch-row"><span>Unlock all lessons</span><input type="checkbox" id="unlockAll" /></label>
+  </main>
+
+  <main class="screen" id="lesson" hidden>
+    <div class="topbar"><button class="icon-btn" data-go="learn" type="button" aria-label="Back">‹</button><h2 id="lessonTitle"></h2><span></span></div>
+    <article class="lesson-body" id="lessonBody"></article>
+    <div class="sticky-cta"><button class="btn primary" id="startDrill" type="button">Start the drill</button></div>
+  </main>
+
+  <main class="screen" id="drill" hidden>
+    <div class="topbar"><button class="icon-btn" id="drillBack" type="button" aria-label="Back">‹</button><h2 id="drillTitle"></h2><span class="drill-count" id="drillCount"></span></div>
+    <div class="drill-bar"><span id="drillBar"></span></div>
+    <section class="box drill-card" id="drillCard"></section>
+    <div class="drill-choices" id="drillChoices"></div>
+    <section class="drill-explain" id="drillExplain" hidden></section>
+    <button class="btn primary" id="drillNext" type="button" hidden>Next</button>
+  </main>
+
+  <!-- ============ PROGRESS ============ -->
+  <main class="screen" id="progress" hidden>
+    <div class="topbar"><button class="icon-btn" data-go="home" type="button" aria-label="Back">‹</button><h2>Progress</h2><span></span></div>
+    <div id="progressBody"></div>
+    <button class="btn ghost" id="resetProgress" type="button">Reset progress</button>
+  </main>
+
+  <!-- ============ SHEETS ============ -->
+  <div class="sheet-backdrop" id="sheet" hidden>
+    <div class="sheet" role="dialog" aria-modal="true">
+      <div class="sheet-grip"></div>
+      <div id="sheetBody"></div>
+    </div>
+  </div>
+
+  <script src="engine.js"></script>
+  <script src="brain.js"></script>
+  <script src="learn.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
