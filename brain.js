@@ -14,56 +14,51 @@
   }
   const combos = (code) => (code.length === 2 ? 6 : code[2] === 's' ? 4 : 12);
 
-  /** Chen points: a well-known way to score a starting hand by high cards, pairs, suits and how connected it is. */
-  function chen(code) {
-    const hi = RANKS.indexOf(code[0]), lo = RANKS.indexOf(code[1]);
-    const base = (r) => (r === 12 ? 10 : r === 11 ? 8 : r === 10 ? 7 : r === 9 ? 6 : (r + 2) / 2);
-    let pts = base(hi);
-    if (hi === lo) return Math.max(5, Math.ceil(pts * 2));
-    if (code[2] === 's') pts += 2;
-    const gap = hi - lo - 1;
-    pts -= gap === 0 ? 0 : gap === 1 ? 1 : gap === 2 ? 2 : gap === 3 ? 4 : 5;
-    if (gap <= 1 && hi < 10) pts += 1;
-    return Math.ceil(pts);
-  }
-
-  const ALL = [];
-  for (let i = 12; i >= 0; i--) for (let j = 12; j >= 0; j--) {
-    if (i === j) ALL.push(RANKS[i] + RANKS[j]);
-    else if (i > j) ALL.push(RANKS[i] + RANKS[j] + 's');
-    else ALL.push(RANKS[j] + RANKS[i] + 'o');
-  }
-  const UNIQUE = [...new Set(ALL)];
-  /** All 169 starting hands, best first. */
-  const ORDER = UNIQUE.slice().sort((a, b) => {
-    const d = chen(b) - chen(a);
-    if (d) return d;
-    const pa = a.length === 2, pb = b.length === 2;
-    if (pa !== pb) return pa ? -1 : 1;
-    const h = RANKS.indexOf(b[0]) - RANKS.indexOf(a[0]);
-    if (h) return h;
-    const l = RANKS.indexOf(b[1]) - RANKS.indexOf(a[1]);
-    if (l) return l;
-    return a[2] === 's' ? -1 : 1;
-  });
+  /** All 169 starting hands, best first: ranked by how often each wins when played to the river against three
+   * random hands (120,000 simulated deals each), with a small bonus for pocket pairs, which win big pots when they
+   * make three of a kind. Made by tools/rank_hands.js. It matches the standard published "top 10% / 20% / 30%"
+   * ranges at 100% / 99% / 97%, so the "top X%" the coach quotes is the number you'd see on any range chart. */
+  const ORDER = `
+    AA KK QQ JJ TT 99 AKs AQs 88 AJs AKo KQs ATs AQo KJs 77 KTs QJs AJo KQo A9s QTs 66 ATo JTs KJo A8s K9s QJo
+    A7s KTo 55 Q9s A5s A6s QTo J9s T9s A4s K8s A9o JTo A3s K7s A8o Q8s K9o A2s 44 K6s J8s A7o T8s 98s Q9o K5s
+    A5o J9o Q7s T9o A6o 33 K4s K8o Q6s A4o J7s T7s K3s 97s 87s K7o A3o Q5s K2s Q8o 22 J8o Q4s K6o T8o A2o Q3s
+    J6s 76s 98o T6s 86s 96s J5s Q2s K5o Q7o J4s 65s K4o J7o J3s 75s 97o 85s Q6o T7o 95s T5s 87o K3o J2s T4s
+    54s Q5o T3s 64s K2o 74s Q4o J6o T2s 84s 76o 94s 86o T6o 96o 53s 93s J5o 63s Q3o 43s 73s Q2o 92s J4o 65o
+    83s 75o 52s 82s J3o 85o T5o 95o 62s 54o 42s J2o T4o 72s 64o 32s T3o 74o 84o T2o 53o 94o 93o 63o 43o 92o
+    73o 83o 52o 82o 42o 62o 72o 32o
+  `.trim().split(/\s+/);
   /** "Top X%": the share of all starting hands that are this good or better (0 = best, 1 = worst). */
   const PCT = {};
   { let cum = 0; for (const c of ORDER) { cum += combos(c); PCT[c] = cum / 1326; } }
   const pct = (c1, c2) => PCT[handCode(c1, c2)];
 
   function tier(p) {
-    if (p <= 0.035) return { key: 'premium', label: 'Premium', blurb: 'One of the very best starting hands.' };
+    if (p <= 0.05) return { key: 'premium', label: 'Premium', blurb: 'One of the very best starting hands.' };
     if (p <= 0.11) return { key: 'strong', label: 'Strong', blurb: 'A strong hand. Play it from any seat.' };
     if (p <= 0.25) return { key: 'playable', label: 'Playable', blurb: 'Good from middle and late seats.' };
     if (p <= 0.42) return { key: 'marginal', label: 'Marginal', blurb: 'Only worth playing from late seats.' };
     return { key: 'weak', label: 'Weak', blurb: 'Fold this before the flop almost every time.' };
   }
-  /** "top 3% of starting hands" or, for weak ones, "bottom 16% of starting hands". */
-  function rankText(p) {
-    return p <= 0.5 ? `top ${Math.max(1, Math.round(p * 100))}% of starting hands` : `bottom ${Math.max(1, Math.round((1 - p) * 100) + 1)}% of starting hands`;
+  /** "top 3% of starting hands" (the share of hands this good or better) or, for weak hands,
+   * "bottom 16% of starting hands" (the share this bad or worse). */
+  function rankText(code) {
+    const p = PCT[code];
+    if (p <= 0.5) return `top ${Math.max(1, Math.round(p * 100))}% of starting hands`;
+    const below = 1 - p + combos(code) / 1326;
+    return `bottom ${Math.max(1, Math.round(below * 100))}% of starting hands`;
   }
   const SEAT_PHRASE = { Early: 'an early seat', Middle: 'a middle seat', Cutoff: 'the cutoff', Button: 'the button', 'Small blind': 'the small blind', 'Big blind': 'the big blind' };
   const seatPhrase = (label) => SEAT_PHRASE[label] || label.toLowerCase();
+  /** Suited connectors (like 7♥6♥) and suited one-gappers rank low on raw strength but play well: they make
+   * straights and flushes that win big pots. For decisions the coach treats them as a bit stronger than their rank. */
+  function playBonus(code) {
+    if (code.length !== 3 || code[2] !== 's') return 0;
+    const hi = RANKS.indexOf(code[0]), lo = RANKS.indexOf(code[1]), gap = hi - lo - 1;
+    if (lo < 3 || hi > 9) return 0; // from 5-4 suited up to Jack-high (bigger suited cards are already ranked well)
+    return gap === 0 ? 0.06 : gap === 1 ? 0.04 : 0;
+  }
+  /** Strength used for decisions and the Premium/Strong/... label: the chart rank, minus the bonus above. */
+  const playPct = (code) => Math.max(0.001, PCT[code] - playBonus(code));
   const isSpeculative = (code) => code.length === 2 || (code[2] === 's' && (RANKS.indexOf(code[0]) - RANKS.indexOf(code[1]) <= 2 || code[0] === 'A'));
 
   /** Share of hands to open-raise when everyone before you folded, by how many players still act after you. */
@@ -116,6 +111,14 @@
       if ((cat === 4 || cat === 5 || cat === 8) && category(evaluate(b2)) < cat) cards.push(c);
     }
     return { outs: cards.length, cards };
+  }
+
+  /** Exact chance to hit at least one of `outs` by the river: from the flop (two cards to come, 47 unseen) or the
+   * turn (one card, 46 unseen). */
+  function hitChance(outs, boardLen) {
+    if (boardLen === 3) return 1 - ((47 - outs) * (46 - outs)) / (47 * 46);
+    if (boardLen === 4) return outs / 46;
+    return 0;
   }
 
   /** Describe your hand in plain words: "Top pair, Ace kicker", "Flush draw", and so on. */
@@ -264,7 +267,7 @@
                 hint: 'Loose and passive. Bluffs once in a blue moon.' },
     medium:   { mix: ['tag', 'station', 'rock', 'maniac', 'tag', 'station', 'rock', 'tag'], slip: 0.07, bluff: 0.7, adapt: false, iters: 220,
                 hint: 'A mixed table. Some bluffs, a few mistakes.' },
-    hard:     { mix: ['tag', 'maniac', 'tag', 'rock', 'tag', 'station', 'tag', 'maniac'], slip: 0.03, bluff: 1, adapt: false, iters: 300,
+    hard:     { mix: ['tag', 'maniac', 'tag', 'rock', 'tag', 'station', 'tag', 'maniac'], slip: 0.05, bluff: 1, adapt: false, iters: 300,
                 hint: 'Mostly solid players who bluff for real.' },
     expert:   { mix: ['pro', 'tag', 'pro', 'pro', 'tag', 'pro', 'maniac', 'rock'], slip: 0, bluff: 1, adapt: true, iters: 400,
                 hint: 'Sharp players who bluff well and adjust to your habits.' },
@@ -333,8 +336,9 @@
   /** The textbook preflop decision. loose/aggr bend it for computer styles (1 = textbook). */
   function preflopPlan(t, seat, loose = 1) {
     const h = t.hand, L = E.legal(t), pos = E.position(t, seat);
-    const hole = h.ps[seat].hole, code = handCode(hole[0], hole[1]), p = PCT[code];
+    const hole = h.ps[seat].hole, code = handCode(hole[0], hole[1]), p = playPct(code);
     const tr = tier(p);
+    const note = playBonus(code) ? 'Suited connected cards play better than their rank: they can make straights and flushes that win big pots.' : '';
     const stack = L.stack + L.myBet;
     const open = Math.min(1, openShare(pos) * loose);
     const limpers = limpersOf(h);
@@ -392,7 +396,7 @@
     if (action === 'call' && near(hi)) ok.push('fold');
     if (action === 'check' && p <= lo * 1.5) ok.push('raise');
     if (action === 'raise' && L.canCheck) ok.push('check');
-    return { street: 'preflop', action, to, why, rule, code, pct: p, tier: tr, position: pos, ok, L };
+    return { street: 'preflop', action, to, why, rule, code, pct: PCT[code], playPct: p, note, tier: tr, position: pos, ok, L };
   }
 
   // ================================================================ after the flop
@@ -611,8 +615,8 @@
   }
 
   const api = {
-    handCode, combos, chen, ORDER, PCT, pct, tier, rankText, seatPhrase, isSpeculative, openShare,
-    hasDraw, countOuts, describe, texture, equity, rangeOf,
+    handCode, combos, ORDER, PCT, pct, playPct, playBonus, tier, rankText, seatPhrase, isSpeculative, openShare,
+    hasDraw, countOuts, hitChance, describe, texture, equity, rangeOf,
     STYLES, LEVELS, LEVEL, NAMES, makeOpponents,
     preflopPlan, postflopPlan, advise, grade, MISTAKES, botDecide, betTo, money,
   };

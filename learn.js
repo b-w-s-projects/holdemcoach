@@ -46,15 +46,15 @@
         ] },
         { h: 'Your seat matters', p: [
           'Players who act after you get to see what you did. The earlier you act, the more players can wake up with a better hand, so you need stronger cards.',
-          'Early seats: play only strong hands (about 13–15% of hands). The cutoff and button (the last seats to act): play much wider, about 28–42%.',
+          'Early seats: play only your best hands: about the top 13% at a full table, or 19% with six players. The cutoff and button (the last seats to act) can play much wider: about the top 29% and 46%.',
           'The button is the best seat at the table: after the flop you act last on every round.',
         ] },
         { h: 'Hand groups', list: [
-          'Premium (raise from anywhere): AA, KK, QQ, JJ, AK.',
-          'Strong: TT, 99, AQ, AJ suited, KQ suited.',
-          'Playable from middle and late: 88–22, suited Aces, KQ, KJ suited, QJ suited, JT suited.',
-          'Late-seat only: suited connectors like 76s, weaker Aces, KT, QT.',
-          'Weak: unsuited low cards and big gaps, like J2, 94, Q3. Fold.',
+          'Premium (top 5%, raise from any seat): pairs from AA down to 88, Ace-King, and suited Ace-Queen and Ace-Jack.',
+          'Strong (play from any seat): 77 and 66, Ace-Queen, Ace-Jack, King-Queen, and suited A10, A9, KJ, K10, QJ, Q10 and J10.',
+          'Playable (middle and late seats): 55 and 44, the other suited Aces, unsuited Ace-Ten to Ace-Eight, unsuited KJ, K10, QJ, Q10 and J10, K9 either way, plus suited K8, K7, K6, Q9, Q8, J9, J8, 10-9, 10-8 and 9-8.',
+          'Marginal (late seats only): 33 and 22, unsuited A7 to A3, K8 to K6, Q9, Q8, J9, J8 and 10-9, plus the rest of the suited Kings and suited Q7 to Q4, J7, 10-7, 9-7, 8-7 and 7-6.',
+          'Weak (fold): everything else, which is more than half of all hands (58%). Low unsuited cards and big gaps, like J2, 9-4 or Q3.',
         ] },
         { h: 'Raise or fold, don\'t just call', p: [
           'When nobody has raised yet and you want to play, raise (about 2.5 times the big blind). Raising can win the pot right away, and it shows strength.',
@@ -238,7 +238,7 @@
         kind: 'preflop', prompt: 'What do you do?', hole: [a, b],
         detail: `6 players. You're in ${B.seatPhrase(pos.label)}. ${situation}`,
         choices, answer: plan.action, accept: plan.ok,
-        explain: `${plan.code} is ${plan.tier.label.toLowerCase()} (${B.rankText(plan.pct)}). ${plan.rule} ${plan.why}`,
+        explain: `${plan.code} is ${plan.tier.label.toLowerCase()} (${B.rankText(plan.code)}). ${plan.note ? plan.note + ' ' : ''}${plan.rule} ${plan.why}`,
       };
     }
   }
@@ -261,11 +261,12 @@
     const opts = [...choices].sort((x, y) => x - y);
     const what = [d.draws.flush && 'a flush draw (9 outs)', d.draws.straight === 'open' && 'an open-ended straight draw (8 outs)', d.draws.straight === 'gutshot' && 'an inside straight draw (4 outs)'].filter(Boolean);
     const cards = board.length === 3 ? 'two cards to come' : 'one card to come';
-    const chance = board.length === 3 ? `${d.outs} × 4 ≈ ${Math.min(100, d.outs * 4)}%` : `${d.outs} × 2 ≈ ${d.outs * 2}%`;
+    const exact = Math.round(B.hitChance(d.outs, board.length) * 100);
+    const chance = board.length === 3 ? `${exact}% (rule of 4: ${d.outs} × 4 ≈ ${d.outs * 4}%)` : `${exact}% (rule of 2: ${d.outs} × 2 ≈ ${d.outs * 2}%)`;
     return {
       kind: 'outs', prompt: 'How many outs do you have to a straight or flush?', hole, board,
       choices: opts.map((n) => ({ key: String(n), label: String(n) })), answer: String(d.outs), accept: [],
-      explain: `You have ${what.join(' and ')}${what.length > 1 ? '. Some cards complete both, so they only count once' : ''}: ${d.outs} outs in total. With ${cards}, that's about ${chance} to hit.`,
+      explain: `You have ${what.join(' and ')}${what.length > 1 ? '. Some cards complete both, so they only count once' : ''}: ${d.outs} outs in total. With ${cards}, your chance to hit is ${chance}.`,
     };
   }
 

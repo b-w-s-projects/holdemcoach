@@ -39,6 +39,47 @@ test('starting hands: 169 of them, best to worst', () => {
   assert.strictEqual(B.handCode(E.parseCard('2h'), E.parseCard('Jd')), 'J2o');
 });
 
+// Expand range shorthand like "77+, A9s+, KQo" into hand codes.
+function expand(spec) {
+  const R = E.RANKS, out = new Set();
+  for (const t of spec.split(/,\s*/)) {
+    const m = t.match(/^([2-9TJQKA])([2-9TJQKA])([so]?)(\+?)$/);
+    const a = R.indexOf(m[1]), b = R.indexOf(m[2]);
+    if (a === b) for (let r = a; r <= (m[4] ? 12 : a); r++) out.add(R[r] + R[r]);
+    else for (let r = b; r <= (m[4] ? a - 1 : b); r++) out.add(R[a] + R[r] + m[3]);
+  }
+  return out;
+}
+
+test('"top X%" matches the standard published ranges', () => {
+  const refs = {
+    10: '77+, A9s+, KTs+, QTs+, AJo+, KQo',
+    20: '55+, A3s+, K7s+, Q8s+, J9s+, T9s, A9o+, KTo+, QTo+, JTo',
+    30: '33+, A2s+, K4s+, Q6s+, J7s+, T7s+, 98s, A7o+, A5o, K9o+, Q9o+, J9o+, T9o',
+  };
+  for (const [pc, spec] of Object.entries(refs)) {
+    const ref = expand(spec);
+    const refCombos = [...ref].reduce((a, c) => a + B.combos(c), 0);
+    const ours = B.ORDER.filter((c) => B.PCT[c] <= refCombos / 1326 + 1e-9);
+    const hit = ours.filter((c) => ref.has(c)).reduce((a, c) => a + B.combos(c), 0);
+    assert.ok(hit / refCombos >= 0.95, `top ${pc}%: only ${Math.round((100 * hit) / refCombos)}% match`);
+  }
+  // pairs and suited hands rank in order
+  const R = E.RANKS;
+  for (let r = 12; r > 0; r--) assert.ok(B.PCT[R[r] + R[r]] < B.PCT[R[r - 1] + R[r - 1]], 'pairs in order');
+  for (let r = 11; r > 0; r--) assert.ok(B.PCT['A' + R[r] + 's'] < B.PCT['A' + R[r] + 'o'], 'suited beats offsuit');
+  assert.strictEqual(B.tier(B.playPct('AKo')).key, 'premium');
+  assert.strictEqual(B.rankText('AA'), 'top 1% of starting hands');
+  assert.strictEqual(B.rankText('72o'), 'bottom 2% of starting hands');
+  assert.strictEqual(B.rankText('32o'), 'bottom 1% of starting hands');
+});
+
+test('exact chances to hit a draw', () => {
+  assert.strictEqual(Math.round(B.hitChance(9, 3) * 1000), 350); // flush draw on the flop: 35.0%
+  assert.strictEqual(Math.round(B.hitChance(8, 3) * 1000), 315);
+  assert.strictEqual(Math.round(B.hitChance(9, 4) * 1000), 196);
+});
+
 test('describe names made hands and draws', () => {
   assert.match(B.describe(C('Ks Jd'), C('Kc 7h 2s')).plain, /^Top pair, Jack kicker/);
   assert.match(B.describe(C('Qs Qd'), C('Tc 7h 2s')).plain, /^Overpair/);

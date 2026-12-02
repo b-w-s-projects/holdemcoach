@@ -12,6 +12,26 @@ test('every lesson has content and a drill', () => {
   }
 });
 
+test('the lesson\'s hand groups list exactly the hands the coach puts in each group', () => {
+  const both = (x) => [x + 's', x + 'o'];
+  const pairs = (a, b) => { const R = E.RANKS, o = []; for (let r = R.indexOf(a); r >= R.indexOf(b); r--) o.push(R[r] + R[r]); return o; };
+  const lesson = {
+    premium: [...pairs('A', '8'), ...both('AK'), 'AQs', 'AJs'],
+    strong: ['77', '66', 'AQo', 'AJo', ...both('KQ'), 'ATs', 'A9s', 'KJs', 'KTs', 'QJs', 'QTs', 'JTs'],
+    playable: ['55', '44', 'A8s', 'A7s', 'A6s', 'A5s', 'A4s', 'A3s', 'A2s', 'ATo', 'A9o', 'A8o', 'KJo', 'KTo', 'QJo', 'QTo', 'JTo', ...both('K9'),
+      'K8s', 'K7s', 'K6s', 'Q9s', 'Q8s', 'J9s', 'J8s', 'T9s', 'T8s', '98s'],
+    marginal: ['33', '22', 'A7o', 'A6o', 'A5o', 'A4o', 'A3o', 'K8o', 'K7o', 'K6o', 'Q9o', 'Q8o', 'J9o', 'J8o', 'T9o',
+      'K5s', 'K4s', 'K3s', 'K2s', 'Q7s', 'Q6s', 'Q5s', 'Q4s', 'J7s', 'T7s', '97s', '87s', '76s'],
+  };
+  for (const [key, hands] of Object.entries(lesson)) {
+    const actual = B.ORDER.filter((c) => B.tier(B.playPct(c)).key === key).sort();
+    assert.deepStrictEqual([...hands].sort(), actual, key);
+  }
+  let weak = 0;
+  for (const c of B.ORDER) if (B.tier(B.playPct(c)).key === 'weak') weak += B.combos(c);
+  assert.strictEqual(Math.round((100 * weak) / 1326), 58);
+});
+
 test('every drill gives 10 well-formed questions, again and again', () => {
   for (const key of Object.keys(L.DRILLS)) {
     for (let round = 0; round < 15; round++) {

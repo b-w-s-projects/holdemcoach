@@ -390,7 +390,7 @@
     }
     if (table.coach === 'off') return '';
     const code = B.handCode(p.hole[0], p.hole[1]);
-    const tr = B.tier(B.PCT[code]);
+    const tr = B.tier(B.playPct(code));
     return `${code} · ${tr.label} starting hand`;
   }
 
@@ -414,14 +414,19 @@
     $('coachWhy').textContent = advice.why;
     const d = [];
     if (advice.street === 'preflop') {
-      d.push(`<b>Your hand:</b> ${esc(advice.code)}, ${esc(advice.tier.label.toLowerCase())} (${B.rankText(advice.pct)}). ${esc(advice.tier.blurb)}`);
+      d.push(`<b>Your hand:</b> ${esc(advice.code)}, ${esc(advice.tier.label.toLowerCase())} (${B.rankText(advice.code)}). ${esc(advice.tier.blurb)}`);
+      if (advice.note) d.push(`<b>Note:</b> ${esc(advice.note)}`);
       d.push(`<b>Your seat:</b> ${esc(advice.position.label)}, with ${plural(advice.position.behind, 'player')} acting after you before the flop.`);
       d.push(`<b>Rule of thumb:</b> ${esc(advice.rule)}`);
     } else {
       d.push(`<b>You have:</b> ${esc(advice.desc.plain)}.`);
       d.push(`<b>Chance to win:</b> about ${Math.round(advice.eq * 100)}% against ${plural(advice.opps, 'player')}, based on how they've played.`);
       if (advice.oddsLine) d.push(`<b>Pot odds:</b> ${esc(advice.oddsLine)}`);
-      if (advice.desc.outs && advice.street !== 'river') d.push(`<b>Outs:</b> ${advice.desc.outs} cards make your straight or flush (about ${advice.desc.outs * (advice.street === 'flop' ? 4 : 2)}% by the river).`);
+      if (advice.desc.outs && advice.street !== 'river') {
+        const o = advice.desc.outs, flop = advice.street === 'flop';
+        const exact = Math.round(B.hitChance(o, flop ? 3 : 4) * 100);
+        d.push(`<b>Outs:</b> ${o} cards make your straight or flush: a ${exact}% chance to hit by the river (rule of ${flop ? 4 : 2}: ${o} × ${flop ? 4 : 2} ≈ ${o * (flop ? 4 : 2)}%).`);
+      }
       if (advice.texture.text) d.push(`<b>Board:</b> ${esc(advice.texture.text)}`);
     }
     if (advice.ok.length) d.push(`<b>Also fine:</b> ${advice.ok.map((a) => ({ fold: 'fold', check: 'check', call: 'call', raise: advice.L.isBet ? 'bet' : 'raise' }[a])).join(', ')}. It's close.`);
@@ -597,7 +602,7 @@
       const vsRaise = { three: 0.025 + 0.06 * 0.19, call: 0.04 + 0.35 * 0.19 + (chartPos === 'Small blind' ? 0.02 : 0) };
       let cells = '';
       for (let a = 0; a < 13; a++) for (let b = 0; b < 13; b++) {
-        const code = cellCode(a, b), p = B.PCT[code];
+        const code = cellCode(a, b), p = B.playPct(code);
         let cls = '';
         if (chartMode === 'open') cls = p <= open ? 'raise' : '';
         else cls = p <= vsRaise.three ? 'raise' : p <= vsRaise.call ? 'call' : '';
