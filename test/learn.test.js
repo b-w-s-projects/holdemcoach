@@ -21,7 +21,7 @@ test('the lesson\'s hand groups list exactly the hands the coach puts in each gr
     playable: ['55', '44', 'A8s', 'A7s', 'A6s', 'A5s', 'A4s', 'A3s', 'A2s', 'ATo', 'A9o', 'A8o', 'KJo', 'KTo', 'QJo', 'QTo', 'JTo', ...both('K9'),
       'K8s', 'K7s', 'K6s', 'Q9s', 'Q8s', 'J9s', 'J8s', 'T9s', 'T8s', '98s'],
     marginal: ['33', '22', 'A7o', 'A6o', 'A5o', 'A4o', 'A3o', 'K8o', 'K7o', 'K6o', 'Q9o', 'Q8o', 'J9o', 'J8o', 'T9o',
-      'K5s', 'K4s', 'K3s', 'K2s', 'Q7s', 'Q6s', 'Q5s', 'Q4s', 'J7s', 'T7s', '97s', '87s', '76s'],
+      'K5s', 'K4s', 'K3s', 'K2s', 'Q7s', 'Q6s', 'Q5s', 'Q4s', 'J7s', 'T7s', '97s', '87s', '76s', '65s'],
   };
   for (const [key, hands] of Object.entries(lesson)) {
     const actual = B.ORDER.filter((c) => B.tier(B.playPct(c)).key === key).sort();

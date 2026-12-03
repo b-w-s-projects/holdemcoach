@@ -227,3 +227,33 @@ test('isValidTable rejects junk and accepts a real table', () => {
   assert.ok(E.isValidTable(table(4)));
   for (const junk of [null, 5, {}, { v: 1, seats: [] }, { ...table(3), seats: [{ name: 'x', stack: -1 }] }]) assert.ok(!E.isValidTable(junk));
 });
+
+test('an all-in for less than a full raise does not reopen the betting', () => {
+  const t = E.newTable({ players: [0, 1, 2, 3].map((i) => ({ name: 'P' + i, human: i === 0 })) });
+  t.button = 2; // next hand: button 3, small blind 0, big blind 1, first to act 2
+  E.startHand(t, () => 0);
+  const h = t.hand;
+  t.seats[3].stack = 9;
+  assert.strictEqual(h.toAct, 2);
+  E.act(t, { type: 'raise', to: 6 });          // full raise to $6
+  E.act(t, { type: 'raise', to: 9 });          // button all in for $9: only $3 more, less than a full raise
+  assert.ok(E.legal(t).canRaise, 'the small blind has not acted yet, so may raise');
+  E.act(t, { type: 'fold' });
+  E.act(t, { type: 'call' });                  // big blind just calls
+  assert.strictEqual(h.toAct, 2);
+  const L = E.legal(t);
+  assert.strictEqual(L.canRaise, false, 'the first raiser faces only an incomplete raise');
+  const rec = E.act(t, { type: 'raise', to: 30 }); // treated as a call
+  assert.strictEqual(rec.type, 'call');
+  assert.strictEqual(h.ps[2].total, 9);
+});
+
+test('a full raise after you act lets you raise again', () => {
+  const t = E.newTable({ players: [0, 1, 2].map((i) => ({ name: 'P' + i, human: i === 0 })) });
+  t.button = 1; // button 2, small blind 0, big blind 1
+  E.startHand(t, () => 0);
+  E.act(t, { type: 'raise', to: 6 });  // button raises
+  E.act(t, { type: 'raise', to: 18 }); // small blind re-raises fully
+  E.act(t, { type: 'fold' });
+  assert.ok(E.legal(t).canRaise);
+});

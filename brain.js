@@ -35,9 +35,9 @@
   function tier(p) {
     if (p <= 0.05) return { key: 'premium', label: 'Premium', blurb: 'One of the very best starting hands.' };
     if (p <= 0.11) return { key: 'strong', label: 'Strong', blurb: 'A strong hand. Play it from any seat.' };
-    if (p <= 0.25) return { key: 'playable', label: 'Playable', blurb: 'Good from middle and late seats.' };
+    if (p <= 0.25) return { key: 'playable', label: 'Playable', blurb: 'Good from late seats; the better ones from middle seats too.' };
     if (p <= 0.42) return { key: 'marginal', label: 'Marginal', blurb: 'Only worth playing from late seats.' };
-    return { key: 'weak', label: 'Weak', blurb: 'Fold this before the flop almost every time.' };
+    return { key: 'weak', label: 'Weak', blurb: 'Fold this before the flop almost every time. From the button, a few are worth a raise when everyone folds to you.' };
   }
   /** "top 3% of starting hands" (the share of hands this good or better) or, for weak hands,
    * "bottom 16% of starting hands" (the share this bad or worse). */
@@ -54,17 +54,55 @@
   function playBonus(code) {
     if (code.length !== 3 || code[2] !== 's') return 0;
     const hi = RANKS.indexOf(code[0]), lo = RANKS.indexOf(code[1]), gap = hi - lo - 1;
-    if (lo < 3 || hi > 9) return 0; // from 5-4 suited up to Jack-high (bigger suited cards are already ranked well)
-    return gap === 0 ? 0.06 : gap === 1 ? 0.04 : 0;
+    if (lo < 2 || hi > 9) return 0; // from 5-4 suited up to Jack-high (bigger suited cards are already ranked well)
+    // the smallest connectors rank lowest on raw win chance but play much like the bigger ones
+    if (gap === 0) return [0, 0, 0.15, 0.1, 0.08, 0.06, 0.06, 0.06][lo] || 0.06;
+    return gap === 1 ? 0.04 : 0;
   }
   /** Strength used for decisions and the Premium/Strong/... label: the chart rank, minus the bonus above. */
-  const playPct = (code) => Math.max(0.001, PCT[code] - playBonus(code));
+  // Small pairs rank low on raw win chance, but they make three of a kind about 1 time in 8 and then win big pots,
+  // so good players open every pair from the cutoff and button.
+  const pairCap = (code) => (code.length === 2 ? Math.min(PCT[code], 0.27) : PCT[code]);
+  const playPct = (code) => Math.max(0.001, pairCap(code) - playBonus(code));
   const isSpeculative = (code) => code.length === 2 || (code[2] === 's' && (RANKS.indexOf(code[0]) - RANKS.indexOf(code[1]) <= 2 || code[0] === 'A'));
 
   /** Share of hands to open-raise when everyone before you folded, by how many players still act after you. */
   function openShare(pos) {
     if (pos.headsUp) return pos.label === 'Button' ? 0.62 : 0.3;
     return [0.4, 0.4, 0.46, 0.29, 0.23, 0.19, 0.17, 0.15, 0.13][pos.behind] || 0.13;
+  }
+
+  // ================================================================ raising habits
+  // How often a solid player raises before the flop, by number of players (measured with tools/tune_levels-style runs).
+  const SOLID_PFR = [0, 0, 0.35, 0.3, 0.24, 0.21, 0.18, 0.15, 0.135, 0.12];
+  // How each type's raising compares with a solid player's, used until there are enough hands to see for yourself.
+  const STYLE_PFR = { rock: 0.45, tag: 1, station: 1, maniac: 1.8, pro: 0.85 };
+  const HABIT_PRIOR = 12; // hands' worth of weight on the player-type guess
+
+  /** How often `seat` raises before the flop compared with a solid player (1 = normal, 2 = twice as often).
+   * Built from what everyone at the table can see: their past hands, like an online stats tracker. */
+  function raiseHabit(t, seat, knowStyle) {
+    const h = t.hand;
+    const n = h ? h.ps.filter((p) => !p.out).length : t.seats.length;
+    const base = SOLID_PFR[Math.min(9, Math.max(2, n))];
+    const style = knowStyle && t.seats[seat].style ? (STYLE_PFR[t.seats[seat].style] || 1) : 1;
+    const st = t.stats && t.stats[seat];
+    const thisHand = h && h.ps[seat];
+    // past hands only: leave out the hand being played
+    const hands = st ? Math.max(0, st.hands - (thisHand && !thisHand.out ? 1 : 0)) : 0;
+    const raised = st ? Math.max(0, st.raised - (thisHand && thisHand.raisedCounted ? 1 : 0)) : 0;
+    const rate = (raised + style * base * HABIT_PRIOR) / (hands + HABIT_PRIOR);
+    return { factor: Math.max(0.4, Math.min(3, rate / base)), hands, raised, base, style };
+  }
+  /** The share of hands `seat` is likely raising with from their seat (0.46 = the top 46%). */
+  function raiseWidth(t, seat, knowStyle) {
+    return Math.min(1, Math.max(0.03, openShare(E.position(t, seat)) * raiseHabit(t, seat, knowStyle).factor));
+  }
+  /** The weakest kind of hand inside the top `w` share, for "down to hands like K9o". */
+  function edgeHand(w) {
+    let last = ORDER[0];
+    for (const c of ORDER) { if (PCT[c] > w) break; last = c; }
+    return last;
   }
 
   // ================================================================ reading the board
@@ -183,10 +221,13 @@
     let connected = false;
     for (let i = 0; i + 2 < r.length; i++) if (r[i + 2] - r[i] <= 4) connected = true;
     const paired = r.length < board.length;
-    const wet = maxSuit >= 2 && board.length === 3 || maxSuit >= 3 || connected;
+    // two of a suit only makes a flop wet when the cards are also close together (K-7-2 two-tone is still dry)
+    let close = false;
+    for (let i = 0; i + 1 < r.length; i++) if (r[i + 1] - r[i] <= 3) close = true;
+    const wet = maxSuit >= 3 || connected || (maxSuit === 2 && board.length === 3 && close);
     const bits = [];
     if (maxSuit >= 3) bits.push(`${maxSuit} of one suit, so a flush is possible`);
-    else if (maxSuit === 2 && board.length <= 4) bits.push('two of a suit (flush draws around)');
+    else if (maxSuit === 2 && board.length <= 4) bits.push(wet ? 'two of a suit (flush draws around)' : 'two of a suit, but cards far apart');
     if (connected) bits.push('connected cards (straights around)');
     if (paired) bits.push('a pair on the board');
     return { wet, connected, paired, maxSuit, text: wet ? `Wet board: ${bits.join(', ')}.` : `Dry board: ${bits.length ? bits.join(', ') + ', ' : ''}few draws.` };
@@ -203,7 +244,28 @@
 
   /** Chance `hole` wins against opponents described by ranges: [{ top, need }].
    * top: they'd play only the best `top` share of hands. need: chance they have at least a pair or a good draw. */
+  // Every two-card combination, best first, so a range "top X%" is simply the first X% of this list.
+  let COMBOS = null;
+  function combosByRank() {
+    if (COMBOS) return COMBOS;
+    const list = [];
+    for (let a = 0; a < 52; a++) for (let b = a + 1; b < 52; b++) list.push([a, b, PCT[handCode(a, b)]]);
+    list.sort((x, y) => x[2] - y[2]);
+    COMBOS = { a: Uint8Array.from(list, (x) => x[0]), b: Uint8Array.from(list, (x) => x[1]), pct: Float64Array.from(list, (x) => x[2]) };
+    return COMBOS;
+  }
+  /** How many combinations from the top of the list are inside the top `top` share. */
+  function rangeSize(top) {
+    const C = combosByRank();
+    if (top >= 1) return C.pct.length;
+    let lo = 0, hi = C.pct.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (C.pct[m] <= top + 1e-9) lo = m + 1; else hi = m; }
+    return Math.max(lo, 6);
+  }
+
   function equity(hole, board, opps, iters = 1000, rand = E.fastRand()) {
+    const C = combosByRank();
+    const sizes = opps.map((o) => rangeSize(o.top));
     const dead = new Uint8Array(52);
     for (const c of hole) dead[c] = 1;
     for (const c of board) dead[c] = 1;
@@ -217,16 +279,17 @@
       for (let k = 0; k < opps.length; k++) {
         const o = opps[k];
         const must = board.length >= 3 && o.need > 0 && rand(1000) < o.need * 1000;
-        let a, b, tries = 0;
-        for (;;) {
-          do { a = rand(52); } while (dead[a]);
-          do { b = rand(52); } while (dead[b] || b === a);
-          tries++;
-          if (tries > 60) break;
-          if (PCT[handCode(a, b)] > o.top) continue;
-          if (must && !holds([a, b], board, bCat)) continue;
+        // draw straight from their range (exact), then, if they've shown strength, keep only hands that hold something
+        let a = -1, b = -1;
+        for (let tries = 0; tries < 400; tries++) {
+          const x = rand(sizes[k]);
+          const ca = C.a[x], cb = C.b[x];
+          if (dead[ca] || dead[cb]) continue;
+          a = ca; b = cb;
+          if (must && tries < 200 && !holds([a, b], board, bCat)) continue;
           break;
         }
+        if (a < 0) { do { a = rand(52); } while (dead[a]); do { b = rand(52); } while (dead[b] || b === a); }
         dead[a] = 1; dead[b] = 1; used.push(a, b);
         oh[k][0] = a; oh[k][1] = b;
       }
@@ -262,14 +325,14 @@
   // adapt: they notice whether you fold too much and bluff you more (or less) for it.
   const LEVEL = {
     beginner: { mix: ['station', 'rock', 'station', 'rock', 'station', 'rock', 'station', 'rock'], slip: 0.22, bluff: 0, adapt: false, iters: 120,
-                hint: 'Careless players who never bluff. A bet always means a real hand.' },
+                hint: 'Careless players who never bluff on purpose. A bet usually means a real hand, but they make random mistakes.' },
     easy:     { mix: ['station', 'rock', 'tag', 'station', 'rock', 'station', 'tag', 'rock'], slip: 0.13, bluff: 0.3, adapt: false, iters: 160,
                 hint: 'Loose and passive. Bluffs once in a blue moon.' },
     medium:   { mix: ['tag', 'station', 'rock', 'maniac', 'tag', 'station', 'rock', 'tag'], slip: 0.07, bluff: 0.7, adapt: false, iters: 220,
                 hint: 'A mixed table. Some bluffs, a few mistakes.' },
-    hard:     { mix: ['tag', 'maniac', 'tag', 'rock', 'tag', 'station', 'tag', 'maniac'], slip: 0.05, bluff: 1, adapt: false, iters: 300,
+    hard:     { mix: ['tag', 'maniac', 'tag', 'rock', 'tag', 'station', 'tag', 'maniac'], slip: 0.065, bluff: 1, adapt: false, iters: 300,
                 hint: 'Mostly solid players who bluff for real.' },
-    expert:   { mix: ['pro', 'tag', 'pro', 'pro', 'tag', 'pro', 'maniac', 'rock'], slip: 0, bluff: 1, adapt: true, iters: 400,
+    expert:   { mix: ['pro', 'tag', 'pro', 'pro', 'tag', 'pro', 'maniac', 'rock'], slip: 0, bluff: 1.3, adapt: true, iters: 400,
                 hint: 'Sharp players who bluff well and adjust to your habits.' },
   };
 
@@ -290,18 +353,20 @@
     const pre = mine.filter((a) => a.street === 'preflop');
     let top = 1;
     const raises = pre.filter((a) => a.type === 'raise' || a.type === 'bet').length;
-    if (raises >= 2) top = 0.05;
+    let fromHabit = false;
+    if (raises >= 2) { top = Math.min(0.2, 0.05 * raiseHabit(t, seat, knowStyle).factor); fromHabit = true; }
     else if (raises === 1) {
       const facing = h.actions.indexOf(pre.find((x) => x.type === 'raise'));
       const before = h.actions.slice(0, facing).filter((a) => a.street === 'preflop' && a.type === 'raise').length;
-      top = before >= 1 ? 0.07 : 0.22;
+      top = before >= 1 ? Math.min(0.3, 0.07 * raiseHabit(t, seat, knowStyle).factor) : raiseWidth(t, seat, knowStyle);
+      fromHabit = true;
     } else if (pre.some((a) => a.type === 'call')) {
       const callIdx = h.actions.indexOf(pre.find((a) => a.type === 'call'));
       const raisedBefore = h.actions.slice(0, callIdx).some((a) => a.street === 'preflop' && a.type === 'raise');
       top = raisedBefore ? 0.3 : 0.55;
     }
     const st = knowStyle ? STYLES[t.seats[seat].style] : null;
-    if (st && top < 1) top = Math.min(1, top * st.loose);
+    if (st && top < 1 && !fromHabit) top = Math.min(1, top * st.loose);
     const post = mine.filter((a) => a.street !== 'preflop');
     let need = 0;
     if (post.some((a) => a.type === 'bet' || a.type === 'raise')) need = st ? st.honest : 0.72;
@@ -334,15 +399,17 @@
   }
 
   /** The textbook preflop decision. loose/aggr bend it for computer styles (1 = textbook). */
-  function preflopPlan(t, seat, loose = 1) {
+  function preflopPlan(t, seat, loose = 1, knowStyle = false) {
     const h = t.hand, L = E.legal(t), pos = E.position(t, seat);
     const hole = h.ps[seat].hole, code = handCode(hole[0], hole[1]), p = playPct(code);
     const tr = tier(p);
-    const note = playBonus(code) ? 'Suited connected cards play better than their rank: they can make straights and flushes that win big pots.' : '';
+    const note = playBonus(code) ? 'Suited connected cards play better than their rank: they can make straights and flushes that win big pots.'
+      : pairCap(code) < PCT[code] ? 'Small pairs play better than their rank: about 1 time in 8 they make three of a kind and can win a big pot.' : '';
     const stack = L.stack + L.myBet;
     const open = Math.min(1, openShare(pos) * loose);
     const limpers = limpersOf(h);
-    let action, to = 0, why, rule, lo, hi;
+    let action, to = 0, why, rule, lo, hi, vs = null;
+    const ok = [];
     if (h.raises === 0) {
       if (limpers === 0 && !(L.canCheck)) {
         rule = `From ${seatPhrase(pos.label)} with ${pos.behind} player${pos.behind === 1 ? '' : 's'} after you, open-raise the best ${Math.round(open * 100)}% of hands.`;
@@ -362,32 +429,77 @@
     } else if (h.raises === 1) {
       const raiser = h.preflopRaiser;
       const rpos = E.position(t, raiser);
-      const rOpen = openShare(rpos);
+      const name = t.seats[raiser].name;
+      // A raise isn't proof of a good hand: judge it by where they raised from and how often they raise.
+      const W = raiseWidth(t, raiser, knowStyle);
+      const habit = raiseHabit(t, raiser, knowStyle);
       const callers = h.actions.filter((a) => a.street === 'preflop' && a.type === 'call' && h.actions.indexOf(a) > h.actions.findIndex((x) => x.seat === raiser && x.type === 'raise')).length;
-      let three = (0.025 + 0.06 * rOpen) * loose;
-      let callThr = (0.04 + 0.35 * rOpen + (seat === h.bbSeat ? 0.1 : seat === h.sbSeat ? 0.02 : 0) + 0.02 * callers) * loose;
+      let three = (0.025 + 0.08 * W) * loose;
+      // the big blind already has a blind in and closes the action, so it gets the best price of anyone
+      const seatPart = seat === h.bbSeat ? 0.2 + 0.75 * W : seat === h.sbSeat ? 0.03 + 0.3 * W : 0.04 + 0.38 * W;
+      let callThr = Math.min(0.75, (seatPart + 0.02 * callers) * loose);
       if (h.currentBet > t.bb * 4 + callers * t.bb) callThr *= 0.75;
-      if (!isSpeculative(code) && code.length === 3 && code[2] === 'o') callThr *= 0.8;
+      callThr = Math.max(callThr, three);
+      // unsuited, unconnected hands play worse than their rank after a raise, so they need to clear a higher bar
+      const handP = !isSpeculative(code) && code.length === 3 && code[2] === 'o' ? p * 1.25 : p;
+      const deep = h.currentBet >= t.bb * 30;
+      const shoveSet = ['AA', 'KK', 'QQ', 'AKs', 'AKo'].concat(habit.factor > 1.3 ? ['JJ', 'TT', 'AQs'] : [], habit.factor > 2 ? ['99', 'AQo', 'AJs', 'KQs'] : []);
       lo = three; hi = callThr;
       const shove = L.toCall >= stack * 0.35;
-      rule = `${t.seats[raiser].name} raised from ${seatPhrase(rpos.label)}. Re-raise the top ${Math.round(three * 100)}%, call about the top ${Math.round(callThr * 100)}%.`;
-      if (shove) {
+      const wPct = Math.round(W * 100);
+      const loosish = W >= 0.35;
+      rule = `${name} raised from ${seatPhrase(rpos.label)}, where they could be raising about the top ${wPct}% of hands (down to hands like ${edgeHand(W)}). Against that, re-raise the top ${Math.round(three * 100)}% and call about the top ${Math.round(callThr * 100)}%.`;
+      if (shove && deep) {
+        // a big all-in is a different thing from a normal raise: even loose players mostly do it with big hands
+        rule = `${name} bet ${money(h.currentBet)}, a huge bet. Even players who raise a lot usually do that with big pairs or Ace-King, so call only with ${habit.factor > 1.3 ? 'good pairs and big Aces' : 'Aces, Kings, Queens or Ace-King'}.`;
+        if (shoveSet.includes(code)) { action = L.callAmt >= L.stack ? 'call' : 'raise'; to = L.maxTo; why = 'One of the few hands good enough to get all your chips in against a huge bet.'; }
+        else { action = 'fold'; why = 'Fold. A bet this big is rarely a bluff, and calling would risk most of your chips with a hand that\'s usually behind.'; }
+      } else if (shove) {
         if (p <= Math.max(three * 1.6, 0.05)) { action = L.callAmt >= L.stack ? 'call' : 'raise'; to = L.maxTo; why = 'The bet is big compared to your chips. With a hand this good, get all your chips in.'; }
         else { action = 'fold'; why = 'This bet would cost a big part of your chips. Save them for a better hand.'; }
-      } else if (p <= three) { action = 'raise'; to = Math.round(h.currentBet * (pos.group === 'blind' ? 3.5 : 3) + callers * h.currentBet); why = 'Re-raise ("3-bet"). Your hand is better than the hands most players raise with.'; }
-      else if (p <= callThr) { action = 'call'; why = seat === h.bbSeat ? 'Call. You already have a big blind in, so the price is good.' : 'Call and see a flop. Good enough to continue, not strong enough to re-raise.'; }
-      else { action = 'fold'; why = 'Someone raised, so they probably have a good hand. Yours isn\'t strong enough to take them on.'; }
+      } else if (p <= three) {
+        action = 'raise'; to = Math.round(h.currentBet * (pos.group === 'blind' ? 3.5 : 3) + callers * h.currentBet);
+        why = loosish ? `Re-raise ("3-bet"). ${name} raises lots of so-so hands from there, and yours beats most of them. Many of those hands will just fold.` : 'Re-raise ("3-bet"). Your hand is better than most of the hands they raise with.';
+      } else if (handP <= callThr) {
+        action = 'call';
+        why = loosish ? `Call. ${name} raises plenty of weak hands from there, so yours is often ahead.`
+          : seat === h.bbSeat ? 'Call. You already have a big blind in, so the price is good.' : 'Call and see a flop. Good enough to continue, not strong enough to re-raise.';
+      } else if (code.length === 2 && L.callAmt <= stack * 0.06) {
+        action = 'call';
+        why = 'Call with your pair. About 1 time in 8 you\'ll flop three of a kind, and with deep stacks that can win a big pot. If you miss, give up cheaply.';
+      } else {
+        action = 'fold';
+        why = p > W ? `Fold. ${name} could be bluffing, but even their bluffs and so-so raises are mostly better than your hand.`
+          : `Fold. ${name} may well be bluffing, but your hand is in the weaker half of what they raise with, and calling a raise with that loses money over time.`;
+      }
+      vs = { seat: raiser, name, width: W, habit, style: knowStyle ? t.seats[raiser].style : null };
     } else {
-      const four = 0.02 * loose, flat = 0.045 * loose;
-      lo = four; hi = flat;
-      rule = 'After a re-raise, keep playing only the very best hands: big pairs and Ace-King.';
-      if (p <= four) { action = 'raise'; to = h.currentBet * 2.3 > stack * 0.4 ? L.maxTo : h.currentBet * 2.3; why = 'You have one of the top hands. Raise again, or go all in if your chips are short.'; }
-      else if (p <= flat && L.toCall <= stack * 0.3) { action = 'call'; why = 'Strong enough to call a re-raise, not to raise again.'; }
-      else { action = 'fold'; why = 'Two raises means someone has a big hand. Fold everything but the very best.'; }
+      // even loose players re-raise mostly with good hands, but a wild re-raiser earns a little more respect for your hand
+      const rr = h.lastAggressor;
+      const f = rr >= 0 && rr !== seat ? Math.sqrt(Math.max(1, Math.min(2.5, raiseHabit(t, rr, knowStyle).factor))) : 1;
+      // against re-raises, think in named hands: these spots are about a handful of big hands
+      const wide = f > 1.2 || loose > 1.5;
+      const four = h.raises >= 3;
+      const raiseSet = four ? ['AA', 'KK', 'QQ', 'AKs', 'AKo'] : ['AA', 'KK', 'QQ', 'AKs', 'AKo'];
+      const callSet = four ? (wide ? ['JJ', 'TT', 'AQs'] : [])
+        : ['JJ', 'TT', '99', '88', 'AQs', 'AJs', 'KQs', 'AQo'].concat(wide ? ['77', 'ATs', 'KJs', 'QJs', 'JTs', 'AJo', 'KQo'] : []);
+      const edge = four ? ['QQ', 'AKo', 'AKs'] : ['QQ', 'AKo'];         // fine to just call instead
+      const thin = four ? ['JJ', 'TT', 'AQs'] : ['88', 'AJs', 'AQo', '77', 'AJo', 'KQo']; // fine to fold instead
+      rule = four
+        ? 'Against a re-re-raise ("4-bet"), only Aces, Kings, Queens and Ace-King are good enough. Get your chips in with them.'
+        : `After a re-raise ("3-bet"), raise again with Aces, Kings, Queens or Ace-King; call with Jacks down to Eights and big suited Aces${wide ? `. ${t.seats[rr].name} re-raises more than most, so you can call a bit wider` : ''}. Fold the rest.`;
+      const goAll = four || h.currentBet * 2.3 > stack * 0.4;
+      if (raiseSet.includes(code)) {
+        action = 'raise'; to = goAll ? L.maxTo : h.currentBet * 2.3;
+        why = goAll ? 'You have one of the top hands. Get all your chips in.' : 'You have one of the top hands. Raise again.';
+        if (edge.includes(code)) ok.push('call');
+      } else if (callSet.includes(code) && L.toCall <= stack * 0.3) {
+        action = 'call'; why = 'Strong enough to call a re-raise and see a flop, not to raise again.';
+        if (thin.includes(code)) ok.push('fold');
+      } else { action = 'fold'; why = 'Players do bluff with re-raises, but far less often than with a first raise. Fold everything but the strongest hands.'; }
     }
     if (action === 'raise') to = clampTo(L, to);
     // near the line, the neighbouring choice is fine too
-    const ok = [];
     const near = (x) => x !== undefined && Math.abs(p - x) <= 0.025;
     if (action === 'raise' && near(lo)) ok.push(h.raises === 0 && limpers === 0 ? 'fold' : 'call');
     if (action === 'fold' && near(hi)) ok.push(h.raises === 0 && limpers === 0 ? 'raise' : 'call');
@@ -396,7 +508,7 @@
     if (action === 'call' && near(hi)) ok.push('fold');
     if (action === 'check' && p <= lo * 1.5) ok.push('raise');
     if (action === 'raise' && L.canCheck) ok.push('check');
-    return { street: 'preflop', action, to, why, rule, code, pct: PCT[code], playPct: p, note, tier: tr, position: pos, ok, L };
+    return { street: 'preflop', action, to, why, rule, code, pct: PCT[code], playPct: p, note, tier: tr, position: pos, ok, L, vs };
   }
 
   // ================================================================ after the flop
@@ -415,12 +527,17 @@
     const res = { street: h.street, eq, desc: d, texture: tx, opps: n, L, ok: [], to: 0, pot };
     const pctTxt = (x) => Math.round(x * 100) + '%';
     if (L.toCall > 0) {
-      const needed = L.toCall / (pot + L.toCall);
+      // if you can't cover the whole bet, you can only win what you match: the rest goes back to them
+      const winnable = pot - (L.toCall - L.callAmt);
+      const needed = L.callAmt / (winnable + L.callAmt);
       const implied = draw && L.stack > L.toCall * 4 ? 0.05 : 0;
       const raiseThr = river ? 0.78 : n === 1 ? 0.7 : 0.78;
       res.needed = needed;
-      res.oddsLine = `Calling ${money(L.callAmt)} to win ${money(pot)}: you need to win ${pctTxt(needed)} of the time.`;
-      if (eq >= raiseThr && L.canRaise) {
+      res.oddsLine = `Calling ${money(L.callAmt)} to win ${money(winnable)}: you need to win ${pctTxt(needed)} of the time.`;
+      // on the river only better hands call a raise, so one pair (or a pair on the board plus yours) just calls
+      const allCat = category(evaluate(hole.concat(board)));
+      const riverRaiseOk = !river || (allCat >= 2 && allCat > category(evaluate(board)));
+      if (eq >= raiseThr && L.canRaise && riverRaiseOk) {
         res.action = 'raise'; res.to = betTo(t, L, 0.75);
         res.why = `Raise. You win about ${pctTxt(eq)} of the time here, so build the pot while you're ahead.`;
         res.ok.push('call');
@@ -443,7 +560,7 @@
       if (eq >= betThr && L.canRaise) {
         const frac = tx.wet ? 0.7 : 0.5;
         res.action = 'raise'; res.to = betTo(t, L, frac);
-        res.why = `Bet about ${frac === 0.7 ? 'two thirds of' : 'half'} the pot. You win about ${pctTxt(eq)}, so make worse hands pay${tx.wet ? ' and charge the draws' : ''}.`;
+        res.why = `Bet about ${frac === 0.7 ? 'two thirds of' : 'half'} the pot. You win about ${pctTxt(eq)}, so make worse hands pay${tx.wet && !river ? ' and charge the draws' : ''}.`;
         if (eq < betThr + 0.1) res.ok.push('check');
       } else if (draw && n <= 2 && L.canRaise) {
         res.action = 'raise'; res.to = betTo(t, L, 0.5); res.semi = true;
@@ -466,7 +583,7 @@
   /** The coach's advice for whoever is to act (normally the human). */
   function advise(t, opts = {}) {
     const seat = t.hand.toAct;
-    const plan = t.hand.street === 'preflop' ? preflopPlan(t, seat) : postflopPlan(t, seat, opts);
+    const plan = t.hand.street === 'preflop' ? preflopPlan(t, seat, 1, opts.knowStyles !== false) : postflopPlan(t, seat, opts);
     return finishAdvice(t, plan);
   }
 
@@ -514,7 +631,10 @@
         const to = action.to || 0;
         if (to < L.maxTo && advice.to < L.maxTo && (to < advice.to * 0.5 || to > advice.to * 2.4)) {
           res.verdict = 'ok';
-          res.text = `Right idea, but the size was off. About ${money(advice.to)} would have been better. ${to < advice.to ? 'Tiny bets give opponents a cheap look.' : 'Huge bets only get called by better hands.'}`;
+          res.text = `Right idea, but the size was off. About ${money(advice.to)} would have been better. ${to < advice.to ? 'Tiny bets give opponents a cheap look.' : 'Very big bets risk a lot: weaker hands fold and better hands call.'}`;
+        } else if (to >= L.maxTo && advice.to < L.maxTo * 0.5) {
+          res.verdict = 'ok';
+          res.text = `Right idea, but going all in is far too big here. About ${money(advice.to)} would have been better: an all-in only gets called by hands that beat you, so you win less with your good hands and lose more with the rest.`;
         }
       }
       return res;
@@ -579,7 +699,7 @@
     if (h.street === 'preflop') {
       const plan = preflopPlan(t, seat, st.loose);
       let a = plan.action;
-      if (a === 'raise' && plan.tier.key !== 'premium' && chance(Math.max(0, 1 - st.aggr) * 0.8)) a = L.canCheck ? 'check' : 'call';
+      if (a === 'raise' && plan.tier.key !== 'premium' && chance(Math.min(0.9, Math.max(0, 1 - st.aggr) * 1.3))) a = L.canCheck ? 'check' : 'call';
       if (a === 'call' && st.aggr > 1 && L.canRaise && chance((st.aggr - 1) * 0.35)) return { type: 'raise', to: clampTo(L, h.currentBet * 3) };
       if (a === 'fold' && L.toCall > 0 && L.toCall <= t.bb && st.sticky < 0.7 && chance(0.4)) a = 'call'; // callers love a cheap flop
       if (a === 'fold' && L.canCheck) a = 'check';
@@ -596,7 +716,9 @@
     const bluffy = st.bluff * lv.bluff * adapt.bluff;
     const pot = L.pot;
     if (L.toCall > 0) {
-      const needed = L.toCall / (pot + L.toCall);
+      // if you can't cover the whole bet, you can only win what you match: the rest goes back to them
+      const winnable = pot - (L.toCall - L.callAmt);
+      const needed = L.callAmt / (winnable + L.callAmt);
       const raiseThr = (n === 1 ? 0.72 : 0.8) - 0.08 * (st.aggr - 1) - adapt.thin / 2;
       if (eq >= raiseThr && L.canRaise && chance(0.5 + 0.3 * st.aggr)) return { type: 'raise', to: betTo(t, L, 0.75) };
       if (eq + (draw ? 0.05 : 0) >= needed * st.sticky) return { type: 'call' };
@@ -616,7 +738,7 @@
 
   const api = {
     handCode, combos, ORDER, PCT, pct, playPct, playBonus, tier, rankText, seatPhrase, isSpeculative, openShare,
-    hasDraw, countOuts, hitChance, describe, texture, equity, rangeOf,
+    hasDraw, countOuts, hitChance, describe, texture, equity, rangeOf, raiseHabit, raiseWidth, edgeHand, SOLID_PFR,
     STYLES, LEVELS, LEVEL, NAMES, makeOpponents,
     preflopPlan, postflopPlan, advise, grade, MISTAKES, botDecide, betTo, money,
   };

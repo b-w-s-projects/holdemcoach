@@ -129,6 +129,7 @@
       v: 1, sb, bb, level, startStack: stack, button: -1, handNo: 0, hand: null,
       seats: players.map((p) => ({ name: String(p.name), human: !!p.human, style: p.style || null, stack, rebuys: 0 })),
       reads: { faced: 0, folded: 0, hands: 0, vpip: 0 }, // what the computer players notice about you
+      stats: players.map(() => ({ hands: 0, played: 0, raised: 0 })), // everyone's habits, as an online stats tracker would see them
     };
   }
 
@@ -147,7 +148,7 @@
     t.button = t.button < 0 || t.seats[t.button] === undefined ? live[rand(live.length)] : nextSeat(t, t.button, (i) => t.seats[i].stack > 0);
     const h = {
       street: 'preflop', board: [], deck: shuffle([...Array(52).keys()], rand),
-      ps: t.seats.map((s) => ({ hole: [], folded: s.stack <= 0, out: s.stack <= 0, allIn: false, bet: 0, total: 0, acted: false, start: s.stack })),
+      ps: t.seats.map((s) => ({ hole: [], folded: s.stack <= 0, out: s.stack <= 0, allIn: false, bet: 0, total: 0, acted: false, actedAt: null, start: s.stack })),
       currentBet: 0, minRaise: t.bb, toAct: -1, actions: [], raises: 0, preflopRaiser: -1, lastAggressor: -1,
       sbSeat: -1, bbSeat: -1, done: false, result: null, runout: false, decisions: [],
     };
@@ -164,6 +165,8 @@
     }
     h.toAct = nextSeat(t, h.bbSeat, (i) => canAct(h, i));
     t.reads.hands++;
+    ensureStats(t);
+    h.ps.forEach((p, i) => { if (!p.out) t.stats[i].hands++; });
     if (h.toAct < 0 || roundComplete(h)) advanceStreet(t);
     return h;
   }
@@ -186,9 +189,12 @@
     let minTo = h.currentBet === 0 ? t.bb : h.currentBet + h.minRaise;
     const maxTo = p.bet + stack;
     if (minTo > maxTo) minTo = maxTo;
+    // An all-in that is less than a full raise doesn't reopen the betting: if you've already acted
+    // and face less than a full raise since then, you may only call or fold.
+    const reopened = p.actedAt == null || h.currentBet - p.actedAt >= h.minRaise;
     return {
       seat: i, toCall, callAmt: Math.min(toCall, stack), canCheck: toCall === 0,
-      canRaise: stack > toCall && others, minTo, maxTo, pot: potTotal(h), currentBet: h.currentBet,
+      canRaise: stack > toCall && others && reopened, minTo, maxTo, pot: potTotal(h), currentBet: h.currentBet,
       isBet: h.currentBet === 0, myBet: p.bet, stack,
     };
   }
@@ -225,10 +231,17 @@
       } else rec.type = 'call'; // an all-in for less than a call
     }
     p.acted = true;
+    p.actedAt = h.currentBet;
     rec.to = p.bet;
     rec.allIn = p.allIn;
     h.actions.push(rec);
 
+    // everyone's habits before the flop: how often they play a hand, and how often they raise
+    if (h.street === 'preflop' && t.stats && t.stats[i]) {
+      const st = t.stats[i];
+      if ((type === 'call' || rec.type === 'raise' || rec.type === 'bet') && !h.ps[i].playedCounted) { h.ps[i].playedCounted = true; st.played++; }
+      if ((rec.type === 'raise' || rec.type === 'bet') && !h.ps[i].raisedCounted) { h.ps[i].raisedCounted = true; st.raised++; }
+    }
     // what the computer players notice about the human
     if (t.seats[i].human) {
       if (h.street !== 'preflop' && L.toCall > 0) { t.reads.faced++; if (type === 'fold') t.reads.folded++; }
@@ -261,7 +274,7 @@
   function advanceStreet(t) {
     const h = t.hand;
     for (;;) {
-      h.ps.forEach((p) => { p.bet = 0; p.acted = false; });
+      h.ps.forEach((p) => { p.bet = 0; p.acted = false; p.actedAt = null; });
       h.currentBet = 0; h.minRaise = t.bb;
       const k = STREETS.indexOf(h.street);
       if (k === 3) return showdown(t);
@@ -366,6 +379,14 @@
     return { label, group, behind, players: live.length, headsUp: live.length === 2 };
   }
 
+  /** Tables saved before stats existed get a fresh, empty set. */
+  function ensureStats(t) {
+    const ok = Array.isArray(t.stats) && t.stats.length === t.seats.length &&
+      t.stats.every((x) => x && [x.hands, x.played, x.raised].every((v) => Number.isInteger(v) && v >= 0));
+    if (!ok) t.stats = t.seats.map(() => ({ hands: 0, played: 0, raised: 0 }));
+    return t.stats;
+  }
+
   function isValidTable(t) {
     return !!(t && t.v === 1 && Array.isArray(t.seats) && t.seats.length >= 2 && t.seats.length <= 9 &&
       t.seats.every((s) => typeof s.stack === 'number' && s.stack >= 0 && typeof s.name === 'string') &&
@@ -377,7 +398,7 @@
     RANKS, SUITS, SUIT_SYM, RANK_NAME, RANK_PLURAL, CATS, STREETS,
     randInt, shuffle, fastRand, rankOf, suitOf, cardStr, parseCard, parseCards,
     evaluate, category, handName, straightHigh,
-    newTable, startHand, legal, act, potTotal, buildPots, position, nextSeat, isValidTable,
+    newTable, startHand, legal, act, potTotal, buildPots, position, nextSeat, isValidTable, ensureStats,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HE = api;

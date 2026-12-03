@@ -264,3 +264,119 @@ test('opponents get unique names and styles from the level', () => {
   }
   assert.ok(B.makeOpponents(8, 'beginner').every((x) => x.style === 'station' || x.style === 'rock'));
 });
+
+// Human (seat 0) in the big blind; seat 4 (the button) raises and everyone else folds.
+function buttonRaise(styles, hole, stats) {
+  const t = table(6, 'medium', styles);
+  if (stats) t.stats = stats;
+  const h = deal(t, 4);
+  assert.strictEqual(h.bbSeat, 0);
+  rig(h, 0, C(hole));
+  for (const s of [1, 2, 3]) E.act(t, { type: 'fold' });
+  E.act(t, { type: 'raise', to: 5 });
+  E.act(t, { type: 'fold' });
+  assert.strictEqual(h.toAct, 0);
+  return { t, plan: B.preflopPlan(t, 0, 1, true) };
+}
+
+test('a raise is judged by seat and habits, not treated as proof of a good hand', () => {
+  // big blind defends a button raise with a normal hand
+  assert.strictEqual(buttonRaise(null, 'Kh 9d').plan.action, 'call');
+  assert.strictEqual(buttonRaise(null, 'Qs 8s').plan.action, 'call');
+  assert.strictEqual(buttonRaise(null, '7h 2d').plan.action, 'fold');
+  // the same middling hand: call a Wild raiser, fold to a Rock
+  const wild = buttonRaise(['tag', 'tag', 'tag', 'maniac', 'tag'], 'Qd 7c').plan;
+  const rock = buttonRaise(['tag', 'tag', 'tag', 'rock', 'tag'], 'Qd 7c').plan;
+  assert.strictEqual(wild.action, 'call');
+  assert.strictEqual(rock.action, 'fold');
+  assert.ok(wild.vs.width > rock.vs.width * 2);
+  assert.match(wild.rule, /top \d+% of hands \(down to hands like/);
+  // watched habits outweigh the type guess once there are enough hands
+  const stats = Array.from({ length: 6 }, () => ({ hands: 40, played: 10, raised: 6 }));
+  stats[4] = { hands: 40, played: 30, raised: 25 };
+  const seen = buttonRaise(null, 'Qd 7c', stats).plan;
+  assert.ok(seen.vs.habit.factor > 2, 'raising 25 of 40 hands is far more than normal');
+  assert.strictEqual(seen.vs.habit.hands, 40, 'the hand being played is not counted');
+  assert.strictEqual(seen.action, 'call');
+  assert.doesNotMatch(seen.why, /probably have a good hand/);
+});
+
+test('everyone\'s play-and-raise counts are tracked, and old saves get fresh counts', () => {
+  const t = table(6);
+  for (let k = 0; k < 60; k++) { t.seats.forEach((s) => (s.stack = 200)); E.startHand(t); let g = 0; while (!t.hand.done && g++ < 200) E.act(t, B.botDecide(t)); }
+  for (const st of t.stats) {
+    assert.strictEqual(st.hands, 60);
+    assert.ok(st.raised <= st.played && st.played <= st.hands);
+  }
+  delete t.stats; t.hand.done = true;
+  E.startHand(t);
+  assert.ok(t.stats.every((s) => s.hands === 1));
+});
+
+// Fold around until `seat` is to act.
+const foldTo = (t, seat) => { while (t.hand.toAct !== seat) E.act(t, { type: 'fold' }); };
+
+test('re-raises: Ace-King always continues, weak hands don\'t call a 4-bet', () => {
+  const vs3 = (hole) => { const t = table(6); const h = deal(t, 1); foldTo(t, 0); rig(h, 0, C(hole)); E.act(t, { type: 'raise', to: 5 }); E.act(t, { type: 'raise', to: 15 }); foldTo(t, 0); return B.preflopPlan(t, 0, 1, true); };
+  assert.strictEqual(vs3('Ah Kd').action, 'raise');
+  assert.strictEqual(vs3('Ks Qs').action, 'call');
+  assert.strictEqual(vs3('7h 2d').action, 'fold');
+  const vs4 = (hole) => { const t = table(6); const h = deal(t, 0); rig(h, 0, C(hole)); foldTo(t, 5); E.act(t, { type: 'raise', to: 5 }); E.act(t, { type: 'raise', to: 15 }); foldTo(t, 5); E.act(t, { type: 'raise', to: 35 }); return B.preflopPlan(t, 0, 1, true); };
+  assert.notStrictEqual(vs4('Ah Kd').action, 'fold');
+  assert.notStrictEqual(vs4('Qh Qd').action, 'fold');
+  assert.strictEqual(vs4('8h 8d').action, 'fold');
+  assert.strictEqual(vs4('As Js').action, 'fold');
+});
+
+test('the big blind defends widely against a button raise; small pairs open from late seats', () => {
+  for (const c of ['Ah 4d', '2h 2d', '6s 5s', 'Kh 7d']) assert.strictEqual(buttonRaise(null, c).plan.action, 'call', c);
+  for (const c of ['7h 2d', 'Qh 3d']) assert.strictEqual(buttonRaise(null, c).plan.action, 'fold', c);
+  const open = (hole, btn) => { const t = table(6); const h = deal(t, btn); foldTo(t, 0); rig(h, 0, C(hole)); return B.preflopPlan(t, 0).action; };
+  assert.strictEqual(open('2h 2d', 1), 'raise', 'cutoff opens 22');
+  assert.strictEqual(open('5s 4s', 0), 'raise', 'button opens 54s');
+});
+
+test('a 100-big-blind all-in is called only with big hands', () => {
+  const shove = (hole) => { const t = table(6); const h = deal(t, 4); foldTo(t, 1); E.act(t, { type: 'raise', to: 200 }); rig(h, 0, C(hole)); foldTo(t, 0); return B.preflopPlan(t, 0, 1, true); };
+  for (const c of ['Ks Qs', 'As Ts', '8h 8d']) assert.strictEqual(shove(c).action, 'fold', c);
+  for (const c of ['Qh Qd', 'Ah Kd']) assert.notStrictEqual(shove(c).action, 'fold', c);
+});
+
+test('after the flop: no one-pair raise on the river, honest pot odds when short, dry two-tone boards', () => {
+  const t = table(2, 'medium', ['station']);
+  const h = deal(t, 0);
+  rig(h, 0, C('As Kd'));
+  E.act(t, { type: 'raise', to: 6 }); E.act(t, { type: 'call' });
+  E.act(t, { type: 'check' }); E.act(t, { type: 'raise', to: 8 }); E.act(t, { type: 'call' });
+  E.act(t, { type: 'check' }); E.act(t, { type: 'raise', to: 20 }); E.act(t, { type: 'call' });
+  assert.strictEqual(h.street, 'river');
+  const board = C('Kh 8c 3s 2d 5h');
+  h.board = []; rig(h, 0, C('As Kd'), board);
+  E.act(t, { type: 'raise', to: 41 });
+  const a = B.advise(t, { iters: 2000, rand: E.fastRand(3) });
+  assert.strictEqual(a.action, 'call', 'one pair just calls a river bet');
+
+  assert.strictEqual(B.texture(C('Ks 7s 2d')).wet, false);
+  assert.strictEqual(B.texture(C('Ks Qs 2d')).wet, true);
+  assert.strictEqual(B.texture(C('9h 8h 7c')).wet, true);
+});
+
+test('pot odds count only what you can actually win when you are short', () => {
+  const t = table(2);
+  const h = deal(t, 0);
+  E.act(t, { type: 'call' }); E.act(t, { type: 'check' });          // $4 pot on the flop
+  t.seats[0].stack = 28;
+  E.act(t, { type: 'raise', to: 100 });                              // big blind bets $100, more than we have
+  const a = B.postflopPlan(t, 0, { iters: 200 });
+  assert.ok(Math.abs(a.needed - 28 / 60) < 1e-9, `needed ${a.needed}`);
+  assert.match(a.oddsLine, /to win \$32/);
+});
+
+test('drills never call a made hand a draw', () => {
+  const L = require('../learn.js');
+  for (const q of [...L.VALUE, ...L.BLUFF, ...L.READS]) {
+    if (/straight draw|flush draw/.test(q.detail) && q.board) {
+      assert.ok(E.category(E.evaluate(C(q.hole + ' ' + q.board))) < 4, q.detail);
+    }
+  }
+});

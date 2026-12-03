@@ -197,7 +197,7 @@
       renderCoach();
       setTimeout(() => {
         if (!table || decisionKey() !== key || table.hand.toAct !== me()) return;
-        advice = B.advise(table);
+        advice = B.advise(table, { knowStyles: coachMode() !== 'off' });
         adviceKey = key;
         renderTable();
       }, 40);
@@ -218,7 +218,7 @@
   function humanAct(type, to) {
     const h = table && table.hand;
     if (!h || h.done || h.toAct !== me()) return;
-    if (adviceKey !== decisionKey() || !advice) { advice = B.advise(table); adviceKey = decisionKey(); }
+    if (adviceKey !== decisionKey() || !advice) { advice = B.advise(table, { knowStyles: coachMode() !== 'off' }); adviceKey = decisionKey(); }
     const g = B.grade(advice, { type, to });
     const board = h.board.slice();
     const rec = E.act(table, { type, to });
@@ -375,7 +375,7 @@
       const who = pot.winners.map(nm);
       const names = who.length === 1 ? who[0] : who.slice(0, -1).join(', ') + ' and ' + who[who.length - 1];
       const verb = who.length === 1 ? (who[0] === 'You' ? 'win' : 'wins') : 'split';
-      const label = r.pots.length > 1 ? (k === 0 ? 'Main pot: ' : 'Side pot: ') : '';
+      const label = r.pots.length > 1 ? (k === 0 ? 'Main pot: ' : r.pots.length > 2 ? `Side pot ${k}: ` : 'Side pot: ') : '';
       if (!r.showdown) return `Everyone folded. ${names} ${verb} ${money(pot.amount)}.`;
       return `${label}${names} ${verb} ${money(pot.amount)} with ${pot.hand.charAt(0).toLowerCase() + pot.hand.slice(1)}.`;
     }).join(' ');
@@ -416,8 +416,9 @@
     if (advice.street === 'preflop') {
       d.push(`<b>Your hand:</b> ${esc(advice.code)}, ${esc(advice.tier.label.toLowerCase())} (${B.rankText(advice.code)}). ${esc(advice.tier.blurb)}`);
       if (advice.note) d.push(`<b>Note:</b> ${esc(advice.note)}`);
-      d.push(`<b>Your seat:</b> ${esc(advice.position.label)}, with ${plural(advice.position.behind, 'player')} acting after you before the flop.`);
+      d.push(`<b>Your seat:</b> ${esc(advice.position.label)}${advice.position.headsUp && advice.position.label === 'Button' ? ' (with two players, the button posts the small blind)' : ''}, with ${plural(advice.position.behind, 'player')} acting after you before the flop.`);
       d.push(`<b>Rule of thumb:</b> ${esc(advice.rule)}`);
+      if (advice.vs) d.push(`<b>Their habits:</b> ${esc(habitLine(advice.vs))}`);
     } else {
       d.push(`<b>You have:</b> ${esc(advice.desc.plain)}.`);
       d.push(`<b>Chance to win:</b> about ${Math.round(advice.eq * 100)}% against ${plural(advice.opps, 'player')}, based on how they've played.`);
@@ -432,6 +433,18 @@
     if (advice.ok.length) d.push(`<b>Also fine:</b> ${advice.ok.map((a) => ({ fold: 'fold', check: 'check', call: 'call', raise: advice.L.isBet ? 'bet' : 'raise' }[a])).join(', ')}. It's close.`);
     $('coachDetail').innerHTML = d.map((x) => `<div>${x}</div>`).join('');
     $('coachDetail').hidden = !detailOpen;
+  }
+  /** Plain words on how often the raiser raises: the online version of reading a player. */
+  function habitLine(vs) {
+    const hb = vs.habit, typeName = vs.style ? B.STYLES[vs.style].label : null;
+    const solid = Math.round(hb.base * 100);
+    if (hb.hands < 15) {
+      return `Too few hands to judge ${vs.name} yet, so the coach ${typeName ? `goes by their type (${typeName})` : 'assumes a normal player'}. A solid player at a table this size raises about ${solid}% of hands.`;
+    }
+    const rate = Math.round((hb.raised / hb.hands) * 100);
+    const verdict = hb.factor >= 1.3 ? `${vs.name} raises a lot, so plenty of those raises are weak hands or bluffs.`
+      : hb.factor <= 0.75 ? `${vs.name} rarely raises, so when they do, believe it.` : 'That\'s about normal.';
+    return `${vs.name} has raised before the flop in ${hb.raised} of ${hb.hands} hands (${rate}%). A solid player at a table this size raises about ${solid}%. ${verdict}`;
   }
   $('coachMore').addEventListener('click', () => { detailOpen = !detailOpen; renderCoach(); });
 
@@ -570,13 +583,28 @@
     openSheet(`<h2>Player types</h2><p class="lead">Spot how each player plays, then adjust. With coaching on, each seat shows its type.</p>
       ${Object.entries(B.STYLES).map(([k, st]) => `<div class="sheet-section"><span class="style ${k}" style="font-size:11px;padding:2px 7px;border-radius:5px;font-weight:700;text-transform:uppercase">${esc(st.label)}</span>
         <b style="margin-left:6px">${esc(st.tag)}</b>${used.includes(k) ? ' <span class="tag">At this table</span>' : ''}
-        <p style="margin:6px 0 0;color:var(--muted);font-size:14.5px;line-height:1.4">${esc(st.about)}</p></div>`).join('')}`);
+        <p style="margin:6px 0 0;color:var(--muted);font-size:14.5px;line-height:1.4">${esc(st.about)}</p></div>`).join('')}
+      ${tableHabits()}`);
+  }
+
+  /** Everyone's habits so far: there are no faces to read online, so good players watch these numbers. */
+  function tableHabits() {
+    const stats = E.ensureStats(table);
+    const showType = coachMode() !== 'off';
+    const rows = table.seats.map((s, i) => ({ s, st: stats[i] })).filter((x) => !x.s.human).map(({ s, st }) => {
+      const pc = (x) => (st.hands ? Math.round((x / st.hands) * 100) + '%' : '–');
+      const type = showType && s.style ? ` <span class="style ${s.style}" style="font-size:10px;padding:1px 6px;border-radius:5px;font-weight:700;text-transform:uppercase">${esc(B.STYLES[s.style].label)}</span>` : '';
+      return `<div class="habit-row"><b>${esc(s.name)}</b>${type}<span>plays ${pc(st.played)} · raises ${pc(st.raised)}</span></div>`;
+    }).join('');
+    return `<div class="sheet-section"><h3>Habits at this table</h3>
+      <p style="margin:0 0 8px;color:var(--muted);font-size:14.5px;line-height:1.4">Online there are no faces to read, so watch habits instead. A solid player plays about 20–25% of hands and raises most of them. Someone who raises far more often is raising lots of weak hands.</p>
+      ${rows}<p class="hint" style="text-align:left;margin-top:6px">Counted from the hands you've played at this table. Numbers settle down after 20 or so hands.</p></div>`;
   }
 
   // ---------------------------------------------------------------- starting hand chart
   let chartPos = null, chartMode = 'open';
   const CHART_POS = [
-    { key: 'Early', pos: { behind: 7, headsUp: false } }, { key: 'Middle', pos: { behind: 5, headsUp: false } },
+    { key: 'Early', pos: { behind: 8, headsUp: false } }, { key: 'Middle', pos: { behind: 5, headsUp: false } },
     { key: 'Cutoff', pos: { behind: 3, headsUp: false } }, { key: 'Button', pos: { behind: 2, headsUp: false } },
     { key: 'Small blind', pos: { behind: 1, headsUp: false } },
   ];
@@ -599,13 +627,17 @@
     const draw = (root) => {
       const cp = CHART_POS.find((c) => c.key === chartPos) || CHART_POS[3];
       const open = B.openShare(cp.pos);
-      const vsRaise = { three: 0.025 + 0.06 * 0.19, call: 0.04 + 0.35 * 0.19 + (chartPos === 'Small blind' ? 0.02 : 0) };
+      // same lines the coach uses against a raise from a middle seat (they raise about the top 19%)
+      const W = 0.19;
+      const vsRaise = { three: 0.025 + 0.08 * W, call: chartPos === 'Small blind' ? 0.03 + 0.3 * W : 0.04 + 0.38 * W };
+      const bbCall = Math.round((0.2 + 0.75 * W) * 100);
       let cells = '';
       for (let a = 0; a < 13; a++) for (let b = 0; b < 13; b++) {
         const code = cellCode(a, b), p = B.playPct(code);
+        const offBig = code.length === 3 && code[2] === 'o' && !B.isSpeculative(code); // unsuited hands need a bit more after a raise
         let cls = '';
         if (chartMode === 'open') cls = p <= open ? 'raise' : '';
-        else cls = p <= vsRaise.three ? 'raise' : p <= vsRaise.call ? 'call' : '';
+        else cls = p <= vsRaise.three ? 'raise' : (offBig ? p * 1.25 : p) <= vsRaise.call ? 'call' : '';
         if (code === mineCode) cls += ' mine';
         cells += `<div class="${cls}">${code.length === 2 ? code : code.slice(0, 2) + (code[2] === 's' ? 's' : '')}</div>`;
       }
@@ -616,8 +648,8 @@
         ? `<span class="lr">Raise</span><span>Fold</span>`
         : `<span class="lr">Re-raise</span><span class="lc">Call</span><span>Fold</span>`;
       root.querySelector('[data-note]').textContent = chartMode === 'open'
-        ? `Everyone folded to you in the ${chartPos.toLowerCase()} seat: raise the green hands (the best ${Math.round(open * 100)}%), fold the rest.`
-        : `Someone raised from a middle seat: re-raise green, call gold, fold the rest. From the big blind you can call a bit wider.`;
+        ? `Everyone folded to you in the ${chartPos.toLowerCase()} seat at a full table: raise the green hands (the best ${Math.round(open * 100)}%), fold the rest. With fewer players, open a bit wider.`
+        : `Someone raised from a middle seat: re-raise green, call gold, fold the rest. From the big blind you get a better price, so call much wider (about the top ${bbCall}%). Against players who raise a lot, call wider too.`;
     };
     openSheet(`<h2>Starting-hand chart</h2>
       <div class="seg chart-seg">${[['open', 'Folded to you'], ['raise', 'Facing a raise']].map(([k, l]) => `<button type="button" data-cmode="${k}">${l}</button>`).join('')}</div>

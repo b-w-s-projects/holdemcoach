@@ -444,3 +444,6 @@ h1 { font-size: 32px; letter-spacing: -0.03em; margin: 0; font-weight: 760; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition: none !important; }
 }
+.habit-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 5px 0; font-size: 14.5px; border-top: 1px solid var(--line); }
+.habit-row:first-of-type { border-top: 0; }
+.habit-row > span:last-child { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
